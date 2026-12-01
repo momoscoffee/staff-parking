@@ -549,6 +549,17 @@ function renderWaitlist(){
     <div class="wl-ctl"><div class="mv"><button class="btn ghost" data-act="up" data-id="${m.id}" ${i===0?"disabled":""} aria-label="순위 올리기">▲</button><button class="btn ghost" data-act="down" data-id="${m.id}" ${i===w.length-1?"disabled":""} aria-label="순위 내리기">▼</button></div>
     <button class="btn" data-act="assignone" data-id="${m.id}">배정</button><button class="btn ghost" data-act="editw" data-id="${m.id}">수정</button></div></li>`).join("");
 }
+/* 그 달에 시작·종료하는 인원 (화면 '이번 달 변동'과 엑셀 '비고'에 같이 씀) */
+function changesFor(M){
+  const out=[], next=addM(M,1);
+  for(const m of members){
+    if(m.status==="waiting") continue;
+    const ln=lots[m.lot]?.name||m.lot;
+    if(m.startMonth===M) out.push({kind:"신규",name:m.name||"",lot:ln,text:`${Number(next.split("-")[1])}월 15일 급여분부터 ${won(dedOf(m,M))}원 공제`});
+    if(m.endMonth===M) out.push({kind:"종료",name:m.name||"",lot:ln,text:`${Number(M.split("-")[1])}월까지 주차, ${mLabel(next)}부터 빈자리`});
+  }
+  return out;
+}
 function renderChanges(){
   if(!loaded.m){$("changes").innerHTML=`<span class="hint">불러오는 중…</span>`;return}
   const rows=[], next=addM(curM,1);
@@ -825,13 +836,20 @@ function lotSheet(X,title,rows,rateNote){
   ws["!cols"]=[{wch:6},{wch:22},{wch:15},{wch:13},{wch:22},{wch:16},{wch:10},{wch:12},{wch:11},{wch:11},{wch:11},{wch:28}];
   return ws;
 }
-function summarySheet(X,title,lotList){
+function summarySheet(X,title,lotList,notes){
   const aoa=[[title],[],["주차장","인원","정원","주차비","직원 공제","회사 지원"],...lotList.map(l=>[l.name,l.totals.n,l.capacity,l.totals.fee,l.totals.ded,l.totals.co])];
   const ws=X.utils.aoa_to_sheet(aoa); const f=4,l=3+lotList.length,t=l+1;
   ws["A"+t]={t:"s",v:"합계"};
   [["B","n"],["D","fee"],["E","ded"],["F","co"]].forEach(([c,k])=>ws[c+t]={t:"n",v:lotList.reduce((a,x)=>a+x.totals[k],0),f:`SUM(${c}${f}:${c}${l})`});
   for(let n=f;n<=t;n++) for(const c of "DEF") if(ws[c+n]) ws[c+n].z="#,##0";
-  ws["!ref"]=`A1:F${t}`; ws["!merges"]=[{s:{r:0,c:0},e:{r:0,c:5}}]; ws["!cols"]=[{wch:12},{wch:8},{wch:8},{wch:13},{wch:13},{wch:13}];
+  let last=t; const merges=[{s:{r:0,c:0},e:{r:0,c:5}}];
+  if(notes){
+    const h=t+2; ws["A"+h]={t:"s",v:"비고 (이번 달 변동)"}; merges.push({s:{r:h-1,c:0},e:{r:h-1,c:5}});
+    const hd=h+1; ["구분","이름","주차장","내용"].forEach((v,i)=>ws["ABCD"[i]+hd]={t:"s",v}); merges.push({s:{r:hd-1,c:3},e:{r:hd-1,c:5}});
+    if(notes.length){ notes.forEach((x,i)=>{const r=hd+1+i; ws["A"+r]={t:"s",v:x.kind}; ws["B"+r]={t:"s",v:x.name}; ws["C"+r]={t:"s",v:x.lot}; ws["D"+r]={t:"s",v:x.text}; merges.push({s:{r:r-1,c:3},e:{r:r-1,c:5}})}); last=hd+notes.length }
+    else { ws["A"+(hd+1)]={t:"s",v:"이 달에 시작하거나 끝나는 인원이 없습니다."}; merges.push({s:{r:hd,c:0},e:{r:hd,c:5}}); last=hd+1 }
+  }
+  ws["!ref"]=`A1:F${last}`; ws["!merges"]=merges; ws["!cols"]=[{wch:12},{wch:14},{wch:14},{wch:13},{wch:13},{wch:13}];
   return ws;
 }
 const rateNote=r=>{if(!r)return "";const x=r.rates||{};const same=CATS.every(c=>rv(x,c)===rv(x,"일반"));
@@ -851,7 +869,7 @@ function downloadMonth(){
     return {id,name:lots[id].name,capacity:Number(lots[id].capacity)||0,rate:rateFor(id,M),totals:totalsM(view,M),
       rows:view.map((m,i)=>({no:sortMode==="order"?i+1:(m.order??""),name:m.name||"",plate:m.plate||"",dept:m.dept||"",car:m.car||"",phone:m.phone||"",hireDate:m.hireDate||"",note:m.note||"",category:catOf(m),fee:feeOf(m,M),ded:dedOf(m,M),co:coOf(m,M)}))}});
   saveWorkbook((X,wb)=>{
-    X.utils.book_append_sheet(wb,summarySheet(X,`${mLabel(M)} 영도 주차 요약`,lotList),"요약");
+    X.utils.book_append_sheet(wb,summarySheet(X,`${mLabel(M)} 영도 주차 요약`,lotList,changesFor(M)),"요약");
     lotList.forEach(l=>X.utils.book_append_sheet(wb,lotSheet(X,`${mLabel(M)} 영도 ${l.name} 주차 차량 리스트`,l.rows,rateNote(l.rate)),l.name));
     const w=waiters(); const ws=X.utils.aoa_to_sheet([["대기자 명단"],[],["순위","이름","전화번호","부서","입사일","구분","희망 주차장","차량번호","차종","신청일","메모"],
       ...w.map((x,i)=>[i+1,x.name||"",x.phone||"",x.dept||"",x.hireDate||"",x.category||"",lots[x.pref]?.name||"어디든",x.plate||"",x.car||"",x.requestedAt||"",x.note||""])]);
@@ -863,7 +881,7 @@ function downloadMonth(){
 function downloadClosing(M){
   const c=closings[M]; if(!c) return; const lotList=Object.values(c.lots||{});
   saveWorkbook((X,wb)=>{
-    X.utils.book_append_sheet(wb,summarySheet(X,`${mLabel(M)} 영도 주차 요약 (마감 ${fmtAt(c.closedAt)})`,lotList),"요약");
+    X.utils.book_append_sheet(wb,summarySheet(X,`${mLabel(M)} 영도 주차 요약 (마감 ${fmtAt(c.closedAt)})`,lotList,changesFor(M)),"요약");
     lotList.forEach(l=>X.utils.book_append_sheet(wb,lotSheet(X,`${mLabel(M)} 영도 ${l.name} 주차 차량 리스트 (마감)`,l.rows,rateNote(l.rate)),l.name));
   },`영도주차_${M}_마감.xlsx`);
 }
