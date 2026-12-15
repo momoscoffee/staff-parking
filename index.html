@@ -231,6 +231,8 @@ body.ro .namebtn{pointer-events:none;text-decoration:none}
 .urow.pending{border-color:var(--warn);background:var(--warn-soft)}
 .urow .nm{font-weight:700} .urow .meta{font-size:12px;color:var(--muted)}
 .urow .ctl{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.ulots{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;margin-top:6px;font-size:13px}
+.ulots label{display:inline-flex;gap:4px;align-items:center;font-weight:600}
 .urow select{border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:4px 6px;font-weight:600}
 .loginbox .remember{display:flex;align-items:center;gap:8px;font-weight:500}
 .loginbox .btn{padding:10px;font-size:15px}
@@ -423,8 +425,9 @@ function vacChip(lot){
 }
 function catCounts(list){const c={};list.forEach(m=>c[catOf(m)]=(c[catOf(m)]||0)+1);return CATS.filter(k=>c[k]).map(k=>`${k} ${c[k]}`).join(" · ")}
 function renderTabs(){
+  if(LOT_CLS[tab]!==undefined && !lots[tab]){ tab=lotIds()[0]||"all"; }
   for(const t of TABS){const b=$("tab-"+t); b.setAttribute("aria-selected",String(t===tab)); b.tabIndex=t===tab?0:-1}
-  for(const id of ["blueport","kkeuti","poseidon","poseidon_home"]){const el=$("tc-"+id); if(!lots[id]){el.textContent="";continue}
+  for(const id of ["blueport","kkeuti","poseidon","poseidon_home"]){const btn=$("tab-"+id); if(btn) btn.hidden=!lots[id]; const el=$("tc-"+id); if(!lots[id]){el.textContent="";continue}
     const n=activeIn(id,curM).length, v=vacancy(id,curM); el.textContent=v>0?`${n}/${lots[id].capacity} · 빈자리 ${v}`:`${n}/${lots[id].capacity}`; el.className="tc"+(v>0?" warn":"")}
   {const ids=lotIds(), n=ids.reduce((a,id)=>a+activeIn(id,curM).length,0), cap=ids.reduce((a,id)=>a+(Number(lots[id].capacity)||0),0), v=ids.reduce((a,id)=>a+vacancy(id,curM),0);
    $("tc-all").textContent=v>0?`${n}/${cap} · 빈자리 ${v}`:`${n}/${cap}`; $("tc-all").className="tc"+(v>0?" warn":"")}
@@ -990,11 +993,14 @@ $("pubBtn").onclick=()=>pubModal();
 
 /* ---------- 구글 시트 저장소 연결 (계정 로그인) ---------- */
 let SESSION={token:"",uid:"",name:"",role:""};
+/* 이 사람이 볼 수 있는 주차장 (null = 전체). 서버가 정해서 보내 줌 */
+let ALLOWED=null;
+function applyAllowed(a){ ALLOWED=Array.isArray(a)&&a.length?a:null; }
 const ROLE_LABEL_ALL={guest:"손님"};
 const ROLE_LABEL={pending:"승인 대기",view:"보기",edit:"수정",admin:"관리자",disabled:"정지"};
 const ERR={bad_login:"아이디나 비밀번호가 맞지 않습니다.",pending:"관리자 승인을 기다리는 중입니다. 승인되면 로그인할 수 있어요.",disabled:"사용이 정지된 계정입니다. 관리팀에 문의해 주세요.",
   uid_taken:"이미 있는 아이디입니다. 다른 아이디를 써 주세요.",bad_uid:"아이디는 영문·숫자·.-_@ 로 3~40자로 정해 주세요.",bad_name:"이름을 넣어 주세요.",weak_pw:"비밀번호는 6자 이상으로 정해 주세요.",
-  owner_not_set:"Apps Script의 OWNER_ID가 아직 설정되지 않았습니다.",read_only:"보기 권한이라 수정할 수 없습니다.",forbidden:"관리자만 할 수 있습니다.",owner_locked:"소유자 계정은 바꾸거나 지울 수 없습니다."};
+  owner_not_set:"Apps Script의 OWNER_ID가 아직 설정되지 않았습니다.",read_only:"보기 권한이라 수정할 수 없습니다.",forbidden:"관리자만 할 수 있습니다.",owner_locked:"소유자 계정은 바꾸거나 지울 수 없습니다.",forbidden_lot:"담당 주차장이 아닌 곳은 수정할 수 없습니다."};
 const cache={members:[],lots:[],closings:[],log:[]};
 let rev=null, firstLoad=false, busy=0, pollTimer=null;
 async function api(body){
@@ -1029,7 +1035,7 @@ function setPending(n){ const b=$("pendBadge"); b.hidden=!n; b.textContent=n||""
 async function refresh(force){
   if(busy||!SESSION.role) return;
   try{ if(!force){const r=await api({op:"rev"}); setPending(r.pendingCount); if(r.role!==SESSION.role){SESSION.role=r.role;setRole(r.role)} if(r.rev===rev) return;}
-    const j=await api({op:"load"}); setData(j.data,j.rev); setPending(j.pendingCount); statusLine();
+    const j=await api({op:"load"}); applyAllowed(j.allowedLots); setData(j.data,j.rev); setPending(j.pendingCount); setRole(SESSION.role); statusLine();
   }catch(e){ if(["unauthorized","pending","disabled"].includes(e.code)){ if(SESSION.token){logout(e.code==="unauthorized"?"로그인이 끝났습니다. 다시 로그인해 주세요.":e.message)} else {showLogin("",false)} return} $("status").textContent="연결이 잠시 끊겼습니다. 자동으로 다시 시도합니다."; }
 }
 function store(){ try{ const v=JSON.stringify({token:SESSION.token}); if($("lgRemember").checked){localStorage.setItem("parkToken",v);sessionStorage.removeItem("parkToken")} else {sessionStorage.setItem("parkToken",v);localStorage.removeItem("parkToken")} }catch{} }
@@ -1055,10 +1061,12 @@ function setRole(role){
   RO=!!role&&role!=="edit"&&role!=="admin";
   $("loginBtn").hidden=role!=="guest"; document.body.classList.toggle("ro",RO);
   $("usersBtn").hidden=role!=="admin";
+  $("closeBtn").hidden=!!ALLOWED;   // 월 마감은 전체 주차장을 보는 사람만
   const b=$("banner");
   if(role==="guest"){ b.hidden=false; b.className="banner pub"; b.textContent="보기 전용 화면입니다. 전화번호·메모·변경 이력은 로그인한 사람만 볼 수 있어요. 수정하려면 오른쪽 위 [로그인 / 가입]을 눌러 주세요."; }
   else if(RO){ b.hidden=false; b.className="banner pub"; b.textContent="보기 권한으로 들어왔습니다. 명단과 금액은 볼 수 있지만 수정은 할 수 없어요. 수정 권한이 필요하면 관리자에게 요청해 주세요."; }
   else { b.hidden=true; b.className="banner"; }
+  if(ALLOWED&&role!=="guest"){ const names=ALLOWED.map(id=>lots[id]?.name||id).join(", "); b.hidden=false; b.className="banner pub"; b.textContent=(RO?"보기 권한 · ":"")+`담당 주차장(${names})만 볼 수 있어요. 다른 주차장이 필요하면 관리자에게 요청해 주세요.`; }
   render();
 }
 function enter(j){
@@ -1068,12 +1076,12 @@ function enter(j){
   if(!db){ db=makeDb();
     db.collection("closings").onSnapshot(s=>{const o={};s.docs.forEach(d=>o[d.id]=d.data());closings=o;render()});
     db.collection("log").orderBy("at","desc").limit(200).onSnapshot(s=>{logs=s.docs.map(d=>({id:d.id,...d.data()}));renderHistory()});
-    db.collection("lots").onSnapshot(s=>{const o=structuredClone(LOTS_DEFAULT);s.docs.forEach(d=>{const v=d.data();o[d.id]={...(o[d.id]||{}),...v,rates:{...(o[d.id]?.rates||{}),...(v.rates||{})}}});lots=o;loaded.l=true;render()});
+    db.collection("lots").onSnapshot(s=>{const o=structuredClone(LOTS_DEFAULT);if(ALLOWED)for(const k of Object.keys(o))if(!ALLOWED.includes(k))delete o[k];s.docs.forEach(d=>{const v=d.data();o[d.id]={...(o[d.id]||{}),...v,rates:{...(o[d.id]?.rates||{}),...(v.rates||{})}}});lots=o;loaded.l=true;render()});
     db.collection("members").onSnapshot(s=>{members=s.docs.map(d=>({id:d.id,...d.data()}));loaded.m=true;render()});
     pollTimer=setInterval(()=>{ if(!document.hidden) refresh(false) },20000);
     document.addEventListener("visibilitychange",()=>{ if(!document.hidden) refresh(false) });
   }
-  setData(j.data,j.rev); setPending(j.pendingCount); setRole(SESSION.role); statusLine();
+  applyAllowed(j.allowedLots); setData(j.data,j.rev); setPending(j.pendingCount); setRole(SESSION.role); statusLine();
 }
 /* 로그인 / 가입 화면 */
 let mode="login";
@@ -1114,17 +1122,23 @@ function usersHtml(){
   const order={pending:0,admin:1,edit:2,view:3,disabled:4};
   const list=[...USERS].sort((a,b)=>(order[a.role]??9)-(order[b.role]??9)||ko(a.name,b.name));
   return list.map(u=>`<div class="urow ${u.role==="pending"?"pending":""}"><div style="min-width:0"><div class="nm">${esc(u.name)} <span class="meta">${esc(u.uid)}${u.dept?` · ${esc(u.dept)}`:""}${u.owner?" · 소유자":""}</span></div>
-    <div class="meta">가입 ${esc(fmtAt(u.createdAt))}${u.lastLogin?` · 최근 로그인 ${esc(fmtAt(u.lastLogin))}`:" · 로그인 기록 없음"}</div></div>
+    <div class="meta">가입 ${esc(fmtAt(u.createdAt))}${u.lastLogin?` · 최근 로그인 ${esc(fmtAt(u.lastLogin))}`:" · 로그인 기록 없음"}</div>
+    ${u.owner||u.role==="admin"?`<div class="meta">볼 수 있는 주차장: 전체 (관리자)</div>`:`<div class="ulots" data-ulots="${esc(u.uid)}"><span class="meta">볼 수 있는 주차장:</span>${lotIds().map(id=>`<label><input type="checkbox" value="${id}" ${(u.lots||[]).includes(id)?"checked":""}> ${esc(lots[id].name)}</label>`).join("")}<span class="meta">${(u.lots||[]).length?"":"(아무것도 안 고르면 전체)"}</span></div>`}</div>
     <div class="ctl">${u.owner?`<span class="chip ok">관리자</span>`:`<select data-urole="${esc(u.uid)}" aria-label="${esc(u.name)} 권한">${Object.entries(ROLE_LABEL).map(([k,v])=>`<option value="${k}" ${k===u.role?"selected":""}>${v}</option>`).join("")}</select>
     <button type="button" class="btn ghost" data-ureset="${esc(u.uid)}">비번 초기화</button><button type="button" class="btn ghost danger" data-udel="${esc(u.uid)}">삭제</button>`}</div></div>`).join("")||`<p>가입한 사람이 없습니다.</p>`;
 }
 async function usersModal(){
   try{ USERS=(await api({op:"users_list"})).users }catch(e){ toast(e.message); return }
-  openModal(`<h2>사용자 관리</h2><p>가입 신청을 승인하려면 권한을 <b>보기</b> 또는 <b>수정</b>으로 바꾸세요. <b>관리자</b>는 사용자 관리까지 할 수 있어요. 바꾸면 바로 저장됩니다.</p>
+  openModal(`<h2>사용자 관리</h2><p>가입 신청을 승인하려면 권한을 <b>보기</b> 또는 <b>수정</b>으로 바꾸세요. <b>관리자</b>는 사용자 관리까지 할 수 있어요. 사람마다 <b>볼 수 있는 주차장</b>을 체크하면 그 주차장만 보이고, 아무것도 안 고르면 전체가 보여요. 바꾸면 바로 저장됩니다.</p>
     <div class="ulist" id="ulist">${usersHtml()}</div><div class="foot"><div class="r"><button class="btn primary" data-close>닫기</button></div></div>`);
   $("modal").style.width="min(720px,100%)";
   const box=$("ulist");
-  box.addEventListener("change",async e=>{const s=e.target.closest("select[data-urole]"); if(!s) return;
+  box.addEventListener("change",async e=>{
+    const lw=e.target.closest("[data-ulots]");
+    if(lw){ const picked=[...lw.querySelectorAll("input:checked")].map(i=>i.value);
+      try{ const r=await api({op:"users_lots",uid:lw.dataset.ulots,lots:picked}); USERS=r.users; box.innerHTML=usersHtml(); toast(`${lw.dataset.ulots} → ${picked.length?picked.map(id=>lots[id]?.name||id).join(", "):"전체 주차장"}`) }catch(err){ toast(err.message); box.innerHTML=usersHtml() }
+      return }
+    const s=e.target.closest("select[data-urole]"); if(!s) return;
     try{ const r=await api({op:"users_set",uid:s.dataset.urole,role:s.value}); USERS=r.users; box.innerHTML=usersHtml(); toast(`${s.dataset.urole} → ${ROLE_LABEL[s.value]}`); setPending(USERS.filter(u=>u.role==="pending").length) }catch(err){ toast(err.message); box.innerHTML=usersHtml() } });
   box.addEventListener("click",async e=>{
     const r1=e.target.closest("[data-ureset]"), r2=e.target.closest("[data-udel]"); const b=r1||r2; if(!b) return;
